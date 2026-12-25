@@ -9,14 +9,19 @@
     - Konto        : SYSTEM (laeuft auch ohne angemeldeten Benutzer)
     - Ausfuehrung  : unbegrenzt, nicht stoppen bei Leerlauf
     - Selbstheilung: bei Fehlschlag automatischer Neustart der Aufgabe
-    - Idempotent   : erneutes Ausfuehren ueberschreibt die Aufgabe.
-
-.PARAMETER InstallDir
-    Zielordner, in den die Monitor-Skripte kopiert werden. Standard:
-    C:\JTL-Wartung. So liegt der Monitor stabil unabhaengig vom Repo-Ort.
+    - Idempotent   : erneutes Ausfuehren stoppt den laufenden Monitor und
+                     ueberschreibt die Aufgabe.
+    - Ablageort    : Die Aufgabe laeuft als SYSTEM. Deshalb wird das Skript nach
+                     %ProgramFiles%\JTL-Wartung kopiert, wo normale Benutzer es
+                     nicht austauschen koennen. Nach einem Update dieses Skript
+                     erneut ausfuehren.
 
 .PARAMETER OutputPath
-    Ordner fuer die CSV-Dateien des Monitors. Standard: <InstallDir>\monitor
+    Ordner fuer die CSV-Dateien des Monitors.
+    Standard: %ProgramFiles%\JTL-Wartung\monitor
+    Ein eigener Ordner darf nur fuer Administratoren beschreibbar sein, weil
+    SYSTEM dort Dateien anlegt und loescht. Ordner direkt unter C:\ sind das
+    in der Regel nicht.
 
 .PARAMETER IntervalSeconds
     An den Monitor durchgereicht. Standard 60.
@@ -44,7 +49,6 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$InstallDir      = 'C:\JTL-Wartung',
     [string]$OutputPath,
     [int]$IntervalSeconds    = 60,
     [int]$TopProcessCount    = 10,
@@ -55,21 +59,23 @@ param(
 $ErrorActionPreference = 'Stop'
 $taskName = 'JTL_Monitor'
 
-# --- Skript kopieren, damit es stabil unter $InstallDir liegt -----------------
-if (-not (Test-Path $InstallDir))   { New-Item -ItemType Directory -Path $InstallDir   -Force | Out-Null }
-if (-not $OutputPath)               { $OutputPath = Join-Path $InstallDir 'monitor' }
-if (-not (Test-Path $OutputPath))   { New-Item -ItemType Directory -Path $OutputPath   -Force | Out-Null }
-
 $srcScript = Join-Path $PSScriptRoot 'Start-JtlMonitor.ps1'
 if (-not (Test-Path $srcScript)) {
     throw "Start-JtlMonitor.ps1 wurde neben diesem Skript nicht gefunden ($srcScript)."
 }
-$dstScript = Join-Path $InstallDir 'Start-JtlMonitor.ps1'
+
+# --- Kopie in einen Ordner, den nur Administratoren beschreiben koennen -------
+$installDir = Join-Path $env:ProgramFiles 'JTL-Wartung'
+if (-not $OutputPath)               { $OutputPath = Join-Path $installDir 'monitor' }
+if (-not (Test-Path $installDir))   { New-Item -ItemType Directory -Path $installDir -Force | Out-Null }
+if (-not (Test-Path $OutputPath))   { New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null }
+$dstScript = Join-Path $installDir 'Start-JtlMonitor.ps1'
 Copy-Item $srcScript -Destination $dstScript -Force
 Write-Host "Monitor-Skript kopiert nach $dstScript" -ForegroundColor DarkGray
 
 # --- Argumente fuer die Aufgabe zusammensetzen --------------------------------
 $argList = @(
+    '-NoProfile',
     '-ExecutionPolicy', 'Bypass',
     '-NonInteractive',
     '-WindowStyle', 'Hidden',
@@ -93,6 +99,20 @@ $settings  = New-ScheduledTaskSettingsSet `
                 -StartWhenAvailable `
                 -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 5) `
                 -ExecutionTimeLimit ([TimeSpan]::Zero)   # keine Laufzeit-Begrenzung
+
+# --- Laufenden Monitor stoppen ------------------------------------------------
+# Sonst liefe die alte Instanz mit dem alten Skript weiter und der Start unten
+# bliebe wirkungslos.
+$old = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+if ($old -and $old.State -eq 'Running') {
+    Stop-ScheduledTask -TaskName $taskName
+    for ($i = 0; $i -lt 15 -and (Get-ScheduledTask -TaskName $taskName).State -eq 'Running'; $i++) {
+        Start-Sleep -Seconds 1
+    }
+    if ((Get-ScheduledTask -TaskName $taskName).State -eq 'Running') {
+        throw "Der laufende Monitor liess sich nicht stoppen. Aufgabe '$taskName' von Hand beenden und dieses Skript erneut starten."
+    }
+}
 
 # --- Registrieren -------------------------------------------------------------
 Register-ScheduledTask -TaskName $taskName `

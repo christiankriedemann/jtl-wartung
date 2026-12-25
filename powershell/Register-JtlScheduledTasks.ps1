@@ -8,30 +8,40 @@
     SQL-Wartung wird hier NICHT angelegt - dafuer:
       - Express:  Install-MaintenanceSolution-Express.ps1
       - Standard: sql/setup/Setup-SqlAgentJobs-Standard.sql
+    Beide Aufgaben laufen als SYSTEM. Deshalb werden die Skripte nach
+    %ProgramFiles%\JTL-Wartung kopiert, wo normale Benutzer sie nicht austauschen
+    koennen. Nach einem Update dieses Skript erneut ausfuehren.
 .PARAMETER SqlInstance
     Optional fuer den Health-Report (DB-Groessen). Z. B. ".\SQLEXPRESS".
 .PARAMETER ReportPath
-    Zielordner fuer die HTML-Reports. Standard: C:\JTL-Wartung\reports
+    Zielordner fuer die HTML-Reports. Standard: %ProgramFiles%\JTL-Wartung\reports
+    Ein eigener Ordner darf nur fuer Administratoren beschreibbar sein, weil
+    SYSTEM dort Dateien anlegt.
 .EXAMPLE
     .\Register-JtlScheduledTasks.ps1 -SqlInstance ".\SQLEXPRESS"
 .NOTES
-    Als Administrator ausfuehren. Die Skripte sollten an einem festen Ort liegen
-    (Standard wird nach C:\JTL-Wartung kopiert, falls von woanders gestartet).
+    Als Administrator ausfuehren.
 #>
 [CmdletBinding()]
 param(
     [string]$SqlInstance,
-    [string]$ReportPath = 'C:\JTL-Wartung\reports'
+    [string]$ReportPath
 )
 
 $ErrorActionPreference = 'Stop'
-$installDir = 'C:\JTL-Wartung'
-if (-not (Test-Path $installDir)) { New-Item -ItemType Directory -Path $installDir -Force | Out-Null }
+$scripts = 'Get-JtlServerHealthReport.ps1','Invoke-JtlCleanup.ps1'
+foreach ($f in $scripts) {
+    if (-not (Test-Path (Join-Path $PSScriptRoot $f))) {
+        throw "$f wurde neben diesem Skript nicht gefunden ($PSScriptRoot)."
+    }
+}
 
-# Skripte an festen Ort kopieren, damit die Aufgaben stabil laufen
-foreach ($f in 'Get-JtlServerHealthReport.ps1','Invoke-JtlCleanup.ps1') {
-    $src = Join-Path $PSScriptRoot $f
-    if (Test-Path $src) { Copy-Item $src -Destination $installDir -Force }
+# Kopie in einen Ordner, den nur Administratoren beschreiben koennen
+$installDir = Join-Path $env:ProgramFiles 'JTL-Wartung'
+if (-not $ReportPath) { $ReportPath = Join-Path $installDir 'reports' }
+if (-not (Test-Path $installDir)) { New-Item -ItemType Directory -Path $installDir -Force | Out-Null }
+foreach ($f in $scripts) {
+    Copy-Item (Join-Path $PSScriptRoot $f) -Destination (Join-Path $installDir $f) -Force
 }
 if (-not (Test-Path $ReportPath)) { New-Item -ItemType Directory -Path $ReportPath -Force | Out-Null }
 
@@ -41,7 +51,7 @@ $psExe     = 'powershell.exe'
 
 # --- Health-Report: woechentlich Montag 06:00 ---
 $sqlPart = if ($SqlInstance) { " -SqlInstance `"$SqlInstance`"" } else { '' }
-$healthArgs = "-ExecutionPolicy Bypass -NonInteractive -File `"$installDir\Get-JtlServerHealthReport.ps1`" -OutputPath `"$ReportPath`"$sqlPart"
+$healthArgs = "-NoProfile -ExecutionPolicy Bypass -NonInteractive -File `"$installDir\Get-JtlServerHealthReport.ps1`" -OutputPath `"$ReportPath`"$sqlPart"
 Register-ScheduledTask -TaskName 'JTL_HealthReport' `
     -Action (New-ScheduledTaskAction -Execute $psExe -Argument $healthArgs) `
     -Trigger (New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At '06:00') `
@@ -50,7 +60,7 @@ Register-ScheduledTask -TaskName 'JTL_HealthReport' `
 Write-Host "Aufgabe registriert: JTL_HealthReport (Mo 06:00)" -ForegroundColor Green
 
 # --- Cleanup: monatlich am 1. um 05:00 (mit -Execute) ---
-$cleanupArgs = "-ExecutionPolicy Bypass -NonInteractive -File `"$installDir\Invoke-JtlCleanup.ps1`" -Execute -LogDays 30"
+$cleanupArgs = "-NoProfile -ExecutionPolicy Bypass -NonInteractive -File `"$installDir\Invoke-JtlCleanup.ps1`" -Execute -LogDays 30"
 $cls = Get-CimClass -Namespace ROOT\Microsoft\Windows\TaskScheduler -ClassName MSFT_TaskMonthlyTrigger
 $mTrigger = New-CimInstance -CimClass $cls -ClientOnly
 $mTrigger.DaysOfMonth   = 1            # Bitmaske: 1 = erster Tag

@@ -125,8 +125,9 @@ Auswertung anschließend in Excel.
 .\powershell\Register-JtlMonitorTask.ps1                          # ohne SQL (z. B. direct)
 .\powershell\Register-JtlMonitorTask.ps1 -SqlInstance ".\JTLWAWI" # mit SQL-Live-Daten (z. B. inlet)
 ```
-CSV-Dateien liegen unter `C:\JTL-Wartung\monitor\` und werden nach 14 Tagen automatisch
-aufgeräumt.
+CSV-Dateien liegen unter `%ProgramFiles%\JTL-Wartung\monitor\` und werden nach 14 Tagen
+automatisch aufgeräumt. Lesen und in Excel öffnen geht ohne Adminrechte, zum Bearbeiten eine
+Kopie an einem anderen Ort speichern.
 
 ### Nur die Integritätsprüfung einplanen (CHECKDB, ohne Ola Hallengren)
 Für Server, auf denen die Backups schon anders laufen und nur CHECKDB fehlt. Braucht weder
@@ -139,6 +140,41 @@ Get-Content "$env:ProgramFiles\JTL-Wartung\checkdb.log" -Tail 5   # Ergebnis: OK
 Prüfskript und Log liegen unter `%ProgramFiles%\JTL-Wartung`, wo nur Administratoren schreiben
 können. Nach einem Update `Register-JtlCheckDbTask.ps1` erneut ausführen.
 Das ausführende Windows-Konto braucht im SQL Server `sysadmin` oder `db_owner`.
+
+### Wo die Skripte der Windows-Aufgaben liegen
+Die Aufgaben laufen mit erhöhten Rechten, meist als SYSTEM. Könnte ein normaler Benutzer das
+gestartete Skript austauschen, liefe sein Code mit diesen Rechten. Deshalb kopieren die
+`Register-*`-Skripte alles nach `%ProgramFiles%\JTL-Wartung`, wo nur Administratoren schreiben
+können. Berichte und CSV-Dateien liegen ebenfalls dort (`reports`, `monitor`). Wer mit
+`-OutputPath` oder `-ReportPath` einen anderen Ordner angibt, muss dort selbst dafür sorgen,
+dass nur Administratoren schreiben dürfen. Nach jedem Update das passende `Register-*`-Skript
+erneut ausführen, sonst läuft die alte Kopie weiter.
+
+### Umstieg: Aufgaben, die noch unter `C:\JTL-Wartung` laufen
+Bis Dezember 2026 lagen Dauer-Monitor, Health-Report und Cleanup unter `C:\JTL-Wartung`. Dort
+dürfen normale Benutzer meist schreiben. Auf jedem betroffenen Server einmal umstellen:
+
+1. Den aktuellen Stand frisch herunterladen, in einen Ordner, in den nur Administratoren
+   schreiben dürfen. Keine Skripte aus dem alten `C:\JTL-Wartung` verwenden, sie könnten
+   verändert sein.
+2. PowerShell als Administrator öffnen und die bisher genutzten Aufgaben neu einrichten, mit
+   denselben Parametern wie damals. Der laufende Monitor wird dabei gestoppt und neu gestartet.
+   ```powershell
+   (Get-ScheduledTask -TaskName JTL_*).Actions | Format-List Execute, Arguments   # bisherige Parameter ansehen
+   .\powershell\Register-JtlMonitorTask.ps1 -SqlInstance ".\JTLWAWI"      # nur falls der Monitor lief
+   .\powershell\Register-JtlScheduledTasks.ps1 -SqlInstance ".\JTLWAWI"   # nur falls Report und Cleanup liefen
+   ```
+   `-InstallDir` gibt es beim Monitor nicht mehr. Einen alten `-OutputPath` oder `-ReportPath`
+   unter `C:\JTL-Wartung` weglassen.
+3. Prüfen, dass keine Aufgabe mehr auf den alten Ordner zeigt. Die Ausgabe muss leer sein:
+   ```powershell
+   Get-ScheduledTask | Where-Object { "$($_.Actions.Execute) $($_.Actions.Arguments)" -like '*C:\JTL-Wartung*' }
+   ```
+4. Alte CSV-Dateien und Berichte bei Bedarf woanders hin sichern, danach `C:\JTL-Wartung` im
+   Explorer löschen.
+
+`Schedule-JtlReboot.ps1` und `Install-MaintenanceSolution-Express.ps1` sind nicht betroffen. Ihre
+Aufgaben rufen `shutdown.exe` und `sqlcmd.exe` direkt auf und starten kein kopiertes Skript.
 
 > PowerShell **als Administrator** starten. Falls die Ausführung blockiert wird:
 > `powershell -ExecutionPolicy Bypass -File <Skript>`
