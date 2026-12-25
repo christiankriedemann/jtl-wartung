@@ -78,6 +78,8 @@ Es läuft **nichts von allein**. Jede Änderung passiert nur, wenn *du* ein Skri
 | `Invoke-JtlCleanup.ps1` | Temp/Logs aufräumen | **Vorschau** – zeigt erst nur an; löscht **erst mit `-Execute`** |
 | `Setup-SqlAgentJobs-Standard.sql` | Backup-/Wartungs-Zeitpläne anlegen | **Ja** – richtet wiederkehrende SQL-Jobs ein |
 | `Install-MaintenanceSolution-Express.ps1` | Wartung auf Express einrichten | **Ja** – installiert Prozeduren + Windows-Aufgaben |
+| `Invoke-JtlCheckDb.ps1` | Datenbank auf Schäden prüfen (CHECKDB) | **Nein** – prüft nur, belastet aber den Server; schreibt ein Log |
+| `Register-JtlCheckDbTask.ps1` | CHECKDB wöchentlich einplanen | **Ja** – legt eine Windows-Aufgabe an |
 | `Register-JtlScheduledTasks.ps1` | Report + Cleanup einplanen | **Ja** – plant u. a. monatliches Aufräumen **scharf** (mit `-Execute`) |
 | `Schedule-JtlReboot.ps1` | Geplanten Neustart einrichten | **Ja** – legt wiederkehrenden Server-Neustart an |
 
@@ -126,6 +128,18 @@ Auswertung anschließend in Excel.
 CSV-Dateien liegen unter `C:\JTL-Wartung\monitor\` und werden nach 14 Tagen automatisch
 aufgeräumt.
 
+### Nur die Integritätsprüfung einplanen (CHECKDB, ohne Ola Hallengren)
+Für Server, auf denen die Backups schon anders laufen und nur CHECKDB fehlt. Braucht weder
+`sqlcmd` noch SQL Agent und läuft auch ohne angemeldeten Benutzer. Nicht zusätzlich zu
+Variante A oder B einrichten, dort ist CHECKDB schon enthalten.
+```powershell
+.\powershell\Register-JtlCheckDbTask.ps1 -StartNow   # sonntags 03:00, dazu sofort einmal
+Get-Content "$env:ProgramFiles\JTL-Wartung\checkdb.log" -Tail 5   # Ergebnis: OK oder FEHLER
+```
+Prüfskript und Log liegen unter `%ProgramFiles%\JTL-Wartung`, wo nur Administratoren schreiben
+können. Nach einem Update `Register-JtlCheckDbTask.ps1` erneut ausführen.
+Das ausführende Windows-Konto braucht im SQL Server `sysadmin` oder `db_owner`.
+
 > PowerShell **als Administrator** starten. Falls die Ausführung blockiert wird:
 > `powershell -ExecutionPolicy Bypass -File <Skript>`
 
@@ -160,6 +174,8 @@ jtl-wartung/
 │  ├─ Register-JtlMonitorTask.ps1              # Monitor als Aufgabe unter SYSTEM einrichten
 │  ├─ Invoke-JtlCleanup.ps1                    # Temp-/Log-Bereinigung (Vorschau, dann -Execute)
 │  ├─ Schedule-JtlReboot.ps1                   # Geplanter, gewarnter Neustart
+│  ├─ Invoke-JtlCheckDb.ps1                    # CHECKDB ausführen, Ergebnis ins Log
+│  ├─ Register-JtlCheckDbTask.ps1              # CHECKDB wöchentlich einplanen
 │  ├─ Install-MaintenanceSolution-Express.ps1  # Ola Hallengren + Aufgabenplanung (EXPRESS)
 │  └─ Register-JtlScheduledTasks.ps1           # Health-Report + Cleanup einplanen
 └─ sql/
